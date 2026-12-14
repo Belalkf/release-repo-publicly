@@ -1,6 +1,7 @@
 """Check local Git history within set limits; never print possible secrets."""
 
 import argparse
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,52 @@ PATTERNS = {
     'aws-access-key': re.compile(rb'\bAKIA[A-Z0-9]{16}\b'),
     'email-to-review': re.compile(rb'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b'),
 }
+
+
+# Keep each Git reply small, even when the full audit permits more bytes.
+BATCH_BYTES = 1024 * 1024
+BATCH_ITEMS = 128
+
+
+def read_batch(run, entries):
+    requested = [oid for oid, _, size in entries if size is not None]
+    output = BytesIO(run(['cat-file', '--batch'], b'\n'.join(requested) + b'\n') if requested else b'')
+    for oid, kind, size in entries:
+        if size is None:
+            yield oid, kind, None
+            continue
+        header = b' '.join((oid, kind, str(size).encode('ascii'))) + b'\n'
+        if output.readline() != header:
+            raise ValueError('Unexpected Git object header')
+        data = output.read(size)
+        if len(data) != size or output.read(1) != b'\n':
+            raise ValueError('Incomplete Git object')
+        yield oid, kind, data
+    if output.read(1):
+        raise ValueError('Unexpected Git object data')
+
+
+def read_objects(run, selected, metadata, max_bytes, total_bytes):
+    lines = metadata.splitlines()
+    if len(lines) != len(selected):
+        raise ValueError('Incomplete Git object list')
+    batch, used, batch_bytes = [], 0, 0
+    for expected, line in zip(selected, lines):
+        oid, kind, raw_size = line.split()
+        size = int(raw_size)
+        if oid != expected or size < 0 or kind not in (b'blob', b'commit', b'tag', b'tree'):
+            raise ValueError('Unexpected Git object metadata')
+        if kind == b'tree':
+            continue
+        admit = size <= max_bytes and used + size <= total_bytes
+        if len(batch) >= BATCH_ITEMS or (admit and batch and batch_bytes + size > BATCH_BYTES):
+            yield from read_batch(run, batch)
+            batch, batch_bytes = [], 0
+        batch.append((oid, kind, size if admit else None))
+        if admit:
+            used += size
+            batch_bytes += size
+    yield from read_batch(run, batch)
 
 
 def audit(root, seconds=60, max_objects=5000, max_bytes=2 * 1024 * 1024, total_bytes=32 * 1024 * 1024):
@@ -67,17 +114,13 @@ def audit(root, seconds=60, max_objects=5000, max_bytes=2 * 1024 * 1024, total_b
         selected = ids[:max_objects]
         metadata = run(['cat-file', '--batch-check=%(objectname) %(objecttype) %(objectsize)'],
                        b'\n'.join(selected) + b'\n') if selected else b''
-        used = 0
-        for line in metadata.splitlines():
-            oid, kind, size = line.split()
-            if kind not in (b'blob', b'commit', b'tag'):
-                continue
+        for oid, kind, data in read_objects(run, selected, metadata, max_bytes, total_bytes):
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Audit deadline reached')
             identifier = oid.decode('ascii')
-            if int(size) > max_bytes or used + int(size) > total_bytes:
+            if data is None:
                 result['unreviewed'].append({'object': identifier, 'reason': 'content byte limit'})
                 continue
-            data = run(['cat-file', kind.decode('ascii'), identifier])
-            used += len(data)
             try:
                 data.decode('utf-8')
             except UnicodeDecodeError:
