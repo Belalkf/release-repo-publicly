@@ -1,5 +1,9 @@
 # Changes
 
+## Unreleased
+
+The history helper reads Git objects in small batches to reduce repeated Git calls. Reports, limits and incomplete-coverage checks stay the same.
+
 ## 0.1.0
 
 First release under the name Release Repo Publicly, with shorter, simpler instructions and a new Git history.
