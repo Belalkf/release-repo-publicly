@@ -35,4 +35,6 @@ In Codex, you can call it with `$release-repo-publicly`. The skill asks the agen
 
 The optional history helper needs Python 3.9+ and Git. It checks for a few known patterns; a clean report does not prove that a repo is safe to publish. This skill is experimental: we have helper tests, but no full, independent test of an agent following the whole release process.
 
-[Setup and helper](docs/setup.md) · [Checks and limits](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT licence](LICENSE)
+[Setup and helper](docs/setup.md) · [Checks and limits](VALIDATION.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT NON-AI licence](LICENSE)
+
+Earlier releases keep their original MIT terms. The [license template](LICENSE-TEMPLATE) keeps its author's notice.
